@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Personal Project Importer</title>
+  <style>
+    body { margin: 0; font: 15px/1.55 system-ui, sans-serif; }
+    main { max-width: 52rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
+    h1, h2 { line-height: 1.2; }
+    h1 { margin: 0 0 .7rem; font-size: 1.65rem; }
+    h2 { margin: 0 0 .5rem; font-size: 1.25rem; }
+    p { margin: .45rem 0 .75rem; }
+    summary { cursor: pointer; }
+    code, textarea, pre { font-family: ui-monospace, Consolas, monospace; }
+    label { display: block; margin-bottom: .35rem; font-weight: 600; }
+    textarea { box-sizing: border-box; display: block; width: 100%; min-height: 16rem;
+      resize: vertical; padding: .7rem; line-height: 1.5; color: inherit;
+      background: color-mix(in srgb, currentColor 4%, transparent);
+      border: 1px solid color-mix(in srgb, currentColor 27%, transparent); border-radius: 6px; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: .25rem 0 .6rem; }
+    button, input { font: inherit; }
+    button, input::file-selector-button { min-height: 2.3rem; padding: .3rem .65rem;
+      border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
+      border-radius: 6px; color: inherit; background: color-mix(in srgb, currentColor 7%, transparent); }
+    button:enabled, input:enabled::file-selector-button { cursor: pointer; }
+    button:disabled { opacity: .55; }
+    button.primary:enabled { background: var(--c-primary, #315bc6); color: var(--c-on-primary, #fff); border: 1px solid transparent; }
+    textarea:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--c-primary, #7598ff); outline-offset: 3px; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem 1rem; margin: .9rem 0; }
+    .toolbar input { width: min(100%, 19rem); }
+    .guide { margin-bottom: .6rem; }
+    .guide p { margin-left: 1rem; }
+    .panel { margin-top: 1rem; padding: .9rem 1rem; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 8px; overflow-wrap: anywhere; }
+    .panel ol { padding-left: 1.35rem; margin: .6rem 0; }
+    .panel li { padding-bottom: .4rem; }
+    .panel li ol { margin-bottom: 0; }
+    .meta { display: block; font-size: .9em; }
+    .error { border-inline-start: .25rem solid var(--c-error, #d44b48); padding-inline-start: .8rem; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Personal Project Importer</h1>
+    <p>Load a Markdown file or write your project here. Preview the tasks before creating the project.</p>
+    <details class="guide">
+      <summary>File format</summary>
+      <p>Use <code>#</code> for the project name, <code>##</code> for a task or phase, and <code>###</code> for a subtask.</p>
+      <p>Put optional settings directly below a task heading. Use <code>Schedule: 2027-01-04</code>, <code>Deadline: 2027-01-05</code>, <code>Estimate: 1h 30m</code>, or <code>Tags: Study, Project</code>. Put tags on parent tasks. Leave a blank line before the task notes.</p>
+    </details>
+    <div class="toolbar">
+      <div>
+        <label for="project-file">Markdown file</label>
+        <input id="project-file" type="file" accept=".md,.markdown,.txt,text/plain,text/markdown">
+      </div>
+      <button id="example" type="button">Use example</button>
+    </div>
+    <label for="project-text">Project Markdown</label>
+    <textarea id="project-text" spellcheck="false" placeholder="# My project&#10;&#10;## First task&#10;Estimate: 30m"></textarea>
+    <div class="toolbar">
+      <button id="preview-button" type="button">Preview</button>
+      <button id="import-button" class="primary" type="button" disabled>Create project</button>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
+    <section id="preview" class="panel" aria-labelledby="preview-title" hidden>
+      <h2 id="preview-title"></h2>
+      <p id="preview-summary"></p>
+      <ol id="preview-tasks"></ol>
+    </section>
+    <section id="errors" class="error" role="alert" hidden>
+      <h2>Check the project file</h2>
+      <ul id="error-list"></ul>
+    </section>
+  </main>
+  <script>
+/*__CORE__*/
+    const exampleMarkdown = /*__EXAMPLE__*/;
+    const fileInput = document.getElementById('project-file');
+    const editor = document.getElementById('project-text');
+    const exampleButton = document.getElementById('example');
+    const previewButton = document.getElementById('preview-button');
+    const importButton = document.getElementById('import-button');
+    const preview = document.getElementById('preview');
+    const status = document.getElementById('status');
+    const errors = document.getElementById('errors');
+    const errorList = document.getElementById('error-list');
+    let draft;
+    let job;
+    let readRequest = 0;
+
+    function clearPreview() {
+      draft = undefined;
+      preview.hidden = true;
+      errors.hidden = true;
+      status.textContent = '';
+      importButton.disabled = true;
+      importButton.textContent = 'Create project';
+    }
+
+    function showErrors(messages) {
+      errorList.replaceChildren(...messages.map((message) => {
+        const row = document.createElement('li');
+        row.textContent = message;
+        return row;
+      }));
+      errors.hidden = false;
+    }
+
+    function replaceText(text) {
+      editor.value = text;
+      clearPreview();
+    }
+
+    function taskPreview(task) {
+      const item = document.createElement('li');
+      const title = document.createElement('strong');
+      title.textContent = task.title;
+      item.append(title);
+      const metadata = [
+        task.dueDay && `Scheduled ${task.dueDay}`,
+        task.deadlineDay && `Due ${task.deadlineDay}`,
+        task.timeEstimate > 0 && formatDuration(task.timeEstimate),
+        task.tags.length > 0 && task.tags.join(', '),
+      ].filter(Boolean);
+      if (metadata.length) {
+        const details = document.createElement('span');
+        details.className = 'meta';
+        details.textContent = metadata.join(' · ');
+        item.append(details);
+      }
+      if (task.notes) {
+        const notes = document.createElement('details');
+        const label = document.createElement('summary');
+        const content = document.createElement('pre');
+        label.textContent = 'Notes';
+        content.textContent = task.notes;
+        notes.append(label, content);
+        item.append(notes);
+      }
+      if (task.children.length) {
+        const children = document.createElement('ol');
+        children.append(...task.children.map(taskPreview));
+        item.append(children);
+      }
+      return item;
+    }
+
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files[0];
+      if (!file) return;
+      const request = ++readRequest;
+      fileInput.value = '';
+      clearPreview();
+      status.textContent = 'Reading the file…';
+      try {
+        const text = await file.text();
+        if (request !== readRequest) return;
+        replaceText(text);
+        status.textContent = `Loaded ${file.name}. Select Preview to check it.`;
+      } catch (error) {
+        if (request !== readRequest) return;
+        clearPreview();
+        showErrors(['The file could not be read. Open it in a text editor and paste the contents here.']);
+      }
+    });
+
+    editor.addEventListener('input', () => {
+      readRequest++;
+      clearPreview();
+    });
+    exampleButton.addEventListener('click', () => {
+      if (editor.value.trim() && editor.value !== exampleMarkdown &&
+          !window.confirm('Replace the text in the editor with the example?')) return;
+      readRequest++;
+      replaceText(exampleMarkdown);
+      editor.focus();
+    });
+
+    previewButton.addEventListener('click', () => {
+      const text = editor.value;
+      clearPreview();
+      const result = parseProject(text);
+      if (result.errors) {
+        showErrors(result.errors);
+        return;
+      }
+      const project = result.project;
+      const { tasks, subtasks, estimate } = summarizeProject(project);
+      document.getElementById('preview-title').textContent = project.title;
+      document.getElementById('preview-summary').textContent =
+        `${tasks} top-level ${tasks === 1 ? 'task' : 'tasks'} · ${subtasks} ${subtasks === 1 ? 'subtask' : 'subtasks'} · ${formatDuration(estimate)} estimated`;
+      document.getElementById('preview-tasks').replaceChildren(...project.tasks.map(taskPreview));
+      preview.hidden = false;
+      draft = { text, project };
+      if (job?.text === text && job.state.finished) {
+        status.textContent = 'This project has already been imported. Find it under Projects.';
+      } else {
+        importButton.disabled = false;
+        if (job?.text === text && job.state.projectId) importButton.textContent = 'Retry import';
+      }
+    });
+
+    importButton.addEventListener('click', async () => {
+      if (!draft || draft.text !== editor.value) return;
+      readRequest++;
+      errors.hidden = true;
+      editor.readOnly = true;
+      fileInput.disabled = exampleButton.disabled = previewButton.disabled = importButton.disabled = true;
+      status.textContent = 'Checking existing projects…';
+      try {
+        if (job?.text !== draft.text) job = { text: draft.text, state: createImportJob() };
+        const { tasks, subtasks } = await importProject(window.PluginAPI, draft.project, job.state,
+          (finished, total) => { status.textContent = `Imported ${finished} of ${total} tasks…`; });
+        status.textContent = `Created “${draft.project.title}” with ${tasks} top-level ${tasks === 1 ? 'task' : 'tasks'} and ${subtasks} ${subtasks === 1 ? 'subtask' : 'subtasks'}. Open it under Projects.`;
+      } catch (error) {
+        status.textContent = job?.state.projectId
+          ? 'Import paused. Keep this page open and select Retry import to resume.'
+          : 'Project creation could not be confirmed.';
+        showErrors([error instanceof Error ? error.message : String(error)]);
+        importButton.disabled = false;
+        if (job?.state.projectId) importButton.textContent = 'Retry import';
+      } finally {
+        editor.readOnly = false;
+        fileInput.disabled = exampleButton.disabled = previewButton.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+/package/
+/node_modules/
+*.zip
+*.log
+*.backup.json
+sp-backup*.json

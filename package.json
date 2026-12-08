@@ -1,0 +1,10 @@
+{
+  "name": "super-productivity-personal-project-importer",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node check.mjs"
+  }
+}
